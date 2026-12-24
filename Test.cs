@@ -61,9 +61,17 @@ class Test {
  if((string)fmt.Invoke(f,new object[]{12500000d})!="100 Mbps")throw new Exception("Mbps");
  if((string)fmt.Invoke(f,new object[]{125000000d})!="1 Gbps")throw new Exception("Gbps");
  if((string)fmt.Invoke(f,new object[]{12500d})!="100 Kbps")throw new Exception("Kbps");
- var populate=t.GetMethod("PopulateAdapters",flags);
- populate.Invoke(f,new object[]{null,EventArgs.Empty});
- populate.Invoke(f,new object[]{null,EventArgs.Empty});
+ var menu=(ToolStripMenuItem)t.GetField("itemAdapter",flags).GetValue(f);
+ for(int open=0;open<2;open++){
+     if(!menu.HasDropDownItems)throw new Exception("adapter menu is not expandable");
+     f.ContextMenuStrip.Show(f,Point.Empty);
+     menu.Select();
+     menu.ShowDropDown();
+     Application.DoEvents();
+     if(!menu.DropDown.Visible || !menu.DropDownItems[0].Enabled ||
+        !((ToolStripMenuItem)menu.DropDownItems[0]).Checked)throw new Exception("adapter menu");
+     f.ContextMenuStrip.Close();
+ }
  var select=t.GetMethod("SelectAdapter",flags);
  select.Invoke(f,new object[]{"missing"});
  if(((Map)t.GetMethod("ReadCounters",flags).Invoke(f,null)).Count!=0)throw new Exception("adapter isolation");

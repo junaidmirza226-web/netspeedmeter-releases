@@ -18,8 +18,8 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("NetSpeedMeter")]
 [assembly: AssemblyCompany("Open Source")]
 [assembly: AssemblyCopyright("Copyright (c) 2026 NetSpeedMeter Contributors (MIT License)")]
-[assembly: AssemblyVersion("1.2.0.0")]
-[assembly: AssemblyFileVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.2.1.0")]
+[assembly: AssemblyFileVersion("1.2.1.0")]
 
 namespace NetSpeedMeter
 {
@@ -342,6 +342,8 @@ namespace NetSpeedMeter
             });
             contextMenu.Items.Add(itemCompact);
             itemAdapter = new ToolStripMenuItem("Network adapter");
+            // WinForms needs a child before it offers to open a submenu.
+            itemAdapter.DropDownItems.Add("Automatic");
             itemAdapter.DropDownOpening += PopulateAdapters;
             contextMenu.Items.Add(itemAdapter);
 
