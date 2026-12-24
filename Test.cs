@@ -1,10 +1,28 @@
-using System;
+﻿using System;
 using System.Reflection;
 using System.Windows.Forms;
 using System.Drawing;
 using NetSpeedMeter;
+using Map = System.Collections.Generic.Dictionary<string, NetSpeedMeter.MainForm.Counters>;
+using Count = NetSpeedMeter.MainForm.Counters;
 class Test {
+ static void Check(Map a, Map b, double seconds, double expectedDown, double expectedUp){
+     double down, up;
+     MainForm.Rates(a,b,seconds,out down,out up);
+     if(down!=expectedDown || up!=expectedUp) throw new Exception("Unexpected rate");
+ }
  [STAThread] static void Main(){
+ var a=new Map{{"A",new Count(100,40)},{"B",new Count(500,50)}};
+ var b=new Map{{"B",new Count(800,60)},{"A",new Count(5,55)}};
+ var c=new Map{{"B",new Count(900,0)},{"C",new Count(999999,888888)}};
+ Check(a,b,0.5,600,50);
+ Check(b,c,2,50,0);
+ Check(b,c,6,0,0);
+ Check(c,a,1,0,50);
+ Check(new Map(),c,1,0,0);
+ System.Threading.Thread.CurrentThread.CurrentCulture=System.Globalization.CultureInfo.InvariantCulture;
+ Environment.CurrentDirectory=AppDomain.CurrentDomain.BaseDirectory;
+ if(System.IO.File.Exists("settings.ini")) throw new Exception("Use build.bat test");
  Application.EnableVisualStyles();
  var f=new MainForm();
  var flags=BindingFlags.NonPublic|BindingFlags.Instance;
@@ -12,15 +30,20 @@ class Test {
  f.Show();
  Application.DoEvents();
  if(!f.Visible) throw new Exception("visibility");
+ f.Location=new Point(-30000,-30000);
+ foreach(ToolStripItem item in f.ContextMenuStrip.Items)
+     if(item.Text=="Snap to Taskbar") item.PerformClick();
+ if(!Screen.PrimaryScreen.Bounds.Contains(f.Bounds)) throw new Exception("snap");
  var fmt=t.GetMethod("FormatSpeed",flags);
  if((string)fmt.Invoke(f,new object[]{1024d})!="1.0 KB/s")throw new Exception("rate");
  ((ToolStripMenuItem)t.GetField("itemBits",flags).GetValue(f)).PerformClick();
  if((string)fmt.Invoke(f,new object[]{12500000d})!="100 Mbps")throw new Exception("Mbps");
+ if((string)fmt.Invoke(f,new object[]{125000000d})!="1 Gbps")throw new Exception("Gbps");
  for(int i=0;i<15;i++){ System.Threading.Thread.Sleep(100); Application.DoEvents(); }
  Console.WriteLine(((NotifyIcon)t.GetField("trayIcon",flags).GetValue(f)).Text);
  t.GetField("downSpeed",flags).SetValue(f,124875000d);
  t.GetField("upSpeed",flags).SetValue(f,100d);
- using(var b=new Bitmap(f.Width,f.Height)){f.DrawToBitmap(b,f.ClientRectangle);b.Save("sample.png");}
+ using(var bmp=new Bitmap(f.Width,f.Height)){f.DrawToBitmap(bmp,f.ClientRectangle);bmp.Save("sample.png");}
  t.GetMethod("ToggleOverlayVisibility",flags).Invoke(f,null);
  if(f.Visible)throw new Exception("hide");
  t.GetField("allowRealExit",flags).SetValue(f,true);f.Close();

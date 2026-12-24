@@ -1,0 +1,9 @@
+bin/
+*.exe
+*.ini
+*.bak
+*.old
+.vs/
+.vscode/
+Thumbs.db
+Desktop.ini
