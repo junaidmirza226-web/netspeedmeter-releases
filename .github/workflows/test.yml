@@ -1,0 +1,23 @@
+name: Windows compatibility
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - shell: powershell
+        run: |
+          Invoke-WebRequest https://github.com/junaidmirza226-web/netspeedmeter-releases/releases/download/v1.1.0/NetSpeedMeter.exe -OutFile NetSpeedMeter.exe
+          if ((Get-FileHash NetSpeedMeter.exe).Hash -ne '593969B8AA7B551FFC18C49CD5BB6FAD9B22DBFBAE5CAEE86B265B651D4F37BD') { throw "Hash mismatch" }
+          & "$env:windir\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /r:NetSpeedMeter.exe Test.cs
+          if ($LASTEXITCODE) { throw "Compile failed" }
+          .\Test.exe
