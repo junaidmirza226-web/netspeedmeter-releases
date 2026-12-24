@@ -11,5 +11,5 @@ mkdir "%TESTDIR%" || exit /b 1
 copy /y bin\NetSpeedMeter.exe "%TESTDIR%\" >nul || exit /b 1
 "%CSC%" /nologo /r:bin\NetSpeedMeter.exe /out:%TESTDIR%\Test.exe Test.cs
 if errorlevel 1 exit /b 1
-%TESTDIR%\Test.exe
+%TESTDIR%\Test.exe %2
 exit /b %errorlevel%

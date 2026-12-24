@@ -18,8 +18,8 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("NetSpeedMeter")]
 [assembly: AssemblyCompany("Open Source")]
 [assembly: AssemblyCopyright("Copyright (c) 2026 NetSpeedMeter Contributors (MIT License)")]
-[assembly: AssemblyVersion("1.1.1.0")]
-[assembly: AssemblyFileVersion("1.1.1.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyFileVersion("1.2.0.0")]
 
 namespace NetSpeedMeter
 {
@@ -107,7 +107,64 @@ namespace NetSpeedMeter
 
         private readonly System.Diagnostics.Stopwatch clock = new System.Diagnostics.Stopwatch();
         private Dictionary<string, Counters> previous;
-        private bool bits;
+        private bool bits, compact, clickThrough;
+        private string adapter = "";
+        private ToolStripMenuItem itemCompact, itemPass, itemAdapter;
+
+        private void ApplyInteraction()
+        {
+            // A layered window with WS_EX_TRANSPARENT passes input to the window below.
+            Opacity = isLocked && clickThrough ? Math.Min(savedOpacity, 0.99) : savedOpacity;
+            UpdateStyles();
+        }
+
+        private void SelectAdapter(string id)
+        {
+            adapter = id;
+            previous = ReadCounters();
+            clock.Restart();
+            ClearGraph();
+            SaveSettings();
+        }
+
+        private void ClearGraph()
+        {
+            downSpeed = upSpeed = 0;
+            for (int i = 0; i < downHistory.Count; i++)
+                downHistory[i] = upHistory[i] = 0;
+            Invalidate();
+        }
+
+        private void PopulateAdapters(object sender, EventArgs e)
+        {
+            var items = itemAdapter.DropDownItems;
+            while (items.Count > 0)
+            {
+                var old = items[0];
+                items.RemoveAt(0);
+                old.Dispose();
+            }
+            var auto = new ToolStripMenuItem("Automatic", null, (o, args) => SelectAdapter(""));
+            auto.Checked = adapter == "";
+            items.Add(auto);
+            bool found = auto.Checked;
+            try
+            {
+                foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
+                {
+                    if (ni.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+                    string id = ni.Id;
+                    string label = ni.Name.Replace("&", "&&");
+                    if (ni.OperationalStatus != OperationalStatus.Up) label += " (offline)";
+                    var option = new ToolStripMenuItem(label, null, (o, args) => SelectAdapter(id));
+                    option.Checked = id == adapter;
+                    found |= option.Checked;
+                    items.Add(option);
+                }
+            }
+            catch (NetworkInformationException) { }
+            if (!found) items.Add("Selected adapter unavailable").Enabled = false;
+        }
 
         internal struct Counters
         {
@@ -184,7 +241,6 @@ namespace NetSpeedMeter
 
             SetupContextMenu();
             SetupTrayIcon();
-            ApplyWindowSizeAndShape();
             LoadSettings();
             SyncMenuStates();
             SaveSettings();
@@ -232,6 +288,7 @@ namespace NetSpeedMeter
             {
                 CreateParams cp = base.CreateParams;
                 cp.ExStyle |= 0x00000080; // WS_EX_TOOLWINDOW (hide from Alt+Tab)
+                if (isLocked && clickThrough) cp.ExStyle |= 0x20;
                 return cp;
             }
         }
@@ -259,12 +316,34 @@ namespace NetSpeedMeter
             itemLock = new ToolStripMenuItem("Lock Position", null, (s, e) =>
             {
                 isLocked = !isLocked;
+                ApplyInteraction();
                 this.Cursor = isLocked ? Cursors.Default : Cursors.SizeAll;
                 SyncMenuStates();
                 SaveSettings();
                 this.Invalidate();
             });
             contextMenu.Items.Add(itemLock);
+            itemPass = new ToolStripMenuItem("Click through when locked", null, (s, e) =>
+            {
+                clickThrough = !clickThrough;
+                ApplyInteraction();
+                SyncMenuStates();
+                SaveSettings();
+            });
+            contextMenu.Items.Add(itemPass);
+            itemCompact = new ToolStripMenuItem("Compact mode", null, (s, e) =>
+            {
+                compact = !compact;
+                int right = Right;
+                ApplyWindowSizeAndShape();
+                Location = ClampToScreens(new Point(right - Width, Top));
+                SyncMenuStates();
+                SaveSettings();
+            });
+            contextMenu.Items.Add(itemCompact);
+            itemAdapter = new ToolStripMenuItem("Network adapter");
+            itemAdapter.DropDownOpening += PopulateAdapters;
+            contextMenu.Items.Add(itemAdapter);
 
             itemTopMost = new ToolStripMenuItem("Always On Top", null, (s, e) =>
             {
@@ -279,7 +358,7 @@ namespace NetSpeedMeter
             });
             contextMenu.Items.Add(itemTopMost);
 
-            itemBits = new ToolStripMenuItem("Show in Mbps", null, (s, e) =>
+            itemBits = new ToolStripMenuItem("Show in bits/s (auto units)", null, (s, e) =>
             {
                 bits = !bits;
                 SyncMenuStates();
@@ -296,7 +375,7 @@ namespace NetSpeedMeter
                 ToolStripMenuItem opt = new ToolStripMenuItem(labels[i], null, (s, e) =>
                 {
                     savedOpacity = val;
-                    this.Opacity = val;
+                    ApplyInteraction();
                     SyncMenuStates();
                     SaveSettings();
                 });
@@ -360,8 +439,10 @@ namespace NetSpeedMeter
 
         private void SyncMenuStates()
         {
-            if (itemShowHide != null) itemShowHide.Checked = isOverlayVisible;
+            itemShowHide.Text = isOverlayVisible ? "Hide Floating Meter" : "Show Floating Meter";
             itemBits.Checked = bits;
+            itemCompact.Checked = compact;
+            itemPass.Checked = clickThrough;
             if (itemLock != null) itemLock.Checked = isLocked;
             if (itemTopMost != null) itemTopMost.Checked = isAlwaysOnTop;
             if (itemAutoStart != null) itemAutoStart.Checked = IsAutoStartEnabled();
@@ -435,7 +516,7 @@ namespace NetSpeedMeter
         private void ApplyWindowSizeAndShape()
         {
             // DPI-scaled generous width so numbers never clip or overlap
-            int w = S(292);
+            int w = S(compact ? 108 : 292);
             int h = S(34);
             this.Size = new Size(w, h);
 
@@ -447,6 +528,31 @@ namespace NetSpeedMeter
                 DeleteObject(rgn);
             }
             this.Invalidate();
+        }
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern IntPtr FindWindow(string className, string title);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string className, string title);
+        [DllImport("user32.dll")]
+        private static extern bool GetWindowRect(IntPtr hwnd, out NativeRect rect);
+        [StructLayout(LayoutKind.Sequential)]
+        private struct NativeRect { public int Left, Top, Right, Bottom; }
+
+        private int TaskbarX(Rectangle screen)
+        {
+            // Explorer's notification area can grow as tray icons appear.
+            int edge = screen.Right - S(240);
+            var taskbar = FindWindow("Shell_TrayWnd", null);
+            if (taskbar != IntPtr.Zero)
+            {
+                var tray = FindWindowEx(taskbar, IntPtr.Zero, "TrayNotifyWnd", null);
+                NativeRect rect;
+                if (tray != IntPtr.Zero && GetWindowRect(tray, out rect) &&
+                    rect.Left > screen.Left + Width && rect.Left < screen.Right)
+                    edge = rect.Left - S(8);
+            }
+            return edge - Width;
         }
 
         private void ResetToDefaultPosition()
@@ -462,12 +568,12 @@ namespace NetSpeedMeter
             int x, y;
             if (bottomBar >= Height)
             {
-                x = screen.Right - this.Width - S(160);
+                x = TaskbarX(screen);
                 y = work.Bottom + (bottomBar - this.Height) / 2;
             }
             else if (topBar >= Height)
             {
-                x = screen.Right - this.Width - S(160);
+                x = TaskbarX(screen);
                 y = screen.Top + (topBar - this.Height) / 2;
             }
             else if (rightBar >= S(24))
@@ -520,12 +626,25 @@ namespace NetSpeedMeter
             }
         }
 
+        protected override void WndProc(ref Message m)
+        {
+            base.WndProc(ref m);
+            // WM_POWERBROADCAST: resume from standby, including short sleeps.
+            if (m.Msg == 0x218 && (m.WParam.ToInt32() == 18 || m.WParam.ToInt32() == 7) && previous != null)
+            {
+                previous.Clear();
+                ClearGraph();
+                clock.Restart();
+            }
+        }
+
         private void Timer_Tick(object sender, EventArgs e)
         {
             if (clock.ElapsedMilliseconds < 100) return;
             var current = ReadCounters();
             double seconds = clock.Elapsed.TotalSeconds;
             clock.Restart();
+            if (seconds > 5) ClearGraph();
             Rates(previous, current, seconds, out downSpeed, out upSpeed);
             previous = current;
 
@@ -538,12 +657,12 @@ namespace NetSpeedMeter
             {
                 string tip = string.Format("NetSpeedMeter\n↓ {0}  ↑ {1}", FormatSpeed(downSpeed), FormatSpeed(upSpeed));
                 if (tip.Length >= 64) tip = tip.Substring(0, 63);
-                try { trayIcon.Text = tip; } catch { }
+                try { if (trayIcon.Text != tip) trayIcon.Text = tip; } catch { }
             }
 
             // Re-assert topmost periodically so it stays permanently visible over taskbar
             topMostTickCounter++;
-            if (isOverlayVisible && topMostTickCounter >= 4)
+            if (isOverlayVisible && topMostTickCounter >= 4 && !contextMenu.Visible)
             {
                 topMostTickCounter = 0;
                 Point safe = ClampToScreens(Location);
@@ -557,7 +676,7 @@ namespace NetSpeedMeter
             }
         }
 
-        private static Dictionary<string, Counters> ReadCounters()
+        private Dictionary<string, Counters> ReadCounters()
         {
             var physical = new Dictionary<string, Counters>();
             var all = new Dictionary<string, Counters>();
@@ -569,7 +688,7 @@ namespace NetSpeedMeter
                 {
                     if (ni.OperationalStatus != OperationalStatus.Up ||
                         ni.NetworkInterfaceType == NetworkInterfaceType.Loopback ||
-                        ni.NetworkInterfaceType == NetworkInterfaceType.Tunnel)
+                        (adapter == "" ? ni.NetworkInterfaceType == NetworkInterfaceType.Tunnel : ni.Id != adapter))
                     {
                         continue;
                     }
@@ -581,7 +700,10 @@ namespace NetSpeedMeter
 
                         string desc = (ni.Description ?? "").ToLowerInvariant();
                         string name = (ni.Name ?? "").ToLowerInvariant();
-                        bool isVirtual = desc.Contains("virtual") || desc.Contains("vmware") ||
+                        bool isVirtual = ni.NetworkInterfaceType == NetworkInterfaceType.Ppp ||
+                                         desc.Contains("vpn") || desc.Contains("wintun") ||
+                                         desc.Contains("wireguard") || desc.Contains("tap-windows") ||
+                                         desc.Contains("tailscale") || desc.Contains("virtual") || desc.Contains("vmware") ||
                                          desc.Contains("hyper-v") || desc.Contains("vethernet") ||
                                          desc.Contains("loopback") || name.Contains("vethernet");
                         if (!isVirtual)
@@ -601,9 +723,14 @@ namespace NetSpeedMeter
         {
             if (bits)
             {
+                if (bytesPerSec < 125000)
+                {
+                    double kbps = bytesPerSec / 125.0;
+                    if (kbps > 0 && kbps < 0.1) return "<0.1 Kbps";
+                    return kbps.ToString(kbps < 100 ? "0.#" : "0") + " Kbps";
+                }
                 double mbps = bytesPerSec / 125000.0;
                 if (mbps >= 1000) return (mbps / 1000).ToString("0.##") + " Gbps";
-                if (mbps > 0 && mbps < 0.01) return "<0.01 Mbps";
                 return mbps.ToString(mbps < 10 ? "0.##" : "0.#") + " Mbps";
             }
             if (bytesPerSec < 1024.0)
@@ -643,6 +770,16 @@ namespace NetSpeedMeter
             using (Pen border = new Pen(isLocked ? Color.FromArgb(71, 85, 105) : Color.FromArgb(56, 66, 86), 1f))
             {
                 g.DrawRectangle(border, 0, 0, w - 1, h - 1);
+            }
+
+            if (compact)
+            {
+                using (var font = new Font("Segoe UI", S(12), FontStyle.Bold, GraphicsUnit.Pixel))
+                {
+                    DrawCompactRow(g, font, 0, "↓", Color.FromArgb(56, 189, 248), downSpeed);
+                    DrawCompactRow(g, font, h / 2, "↑", Color.FromArgb(244, 114, 182), upSpeed);
+                }
+                return;
             }
 
             // Left drag grip dots (6 dots)
@@ -715,6 +852,15 @@ namespace NetSpeedMeter
             DrawWave(g, upHistory, maxSpeed, graphX, graphY, graphW, graphH, Color.FromArgb(244, 114, 182), false);
         }
 
+        private void DrawCompactRow(Graphics g, Font font, int y, string arrow, Color color, double speed)
+        {
+            const TextFormatFlags flags = TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding |
+                TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix;
+            TextRenderer.DrawText(g, arrow, font, new Rectangle(S(7), y, S(15), Height / 2), color, flags);
+            TextRenderer.DrawText(g, FormatSpeed(speed), font,
+                new Rectangle(S(22), y, Width - S(30), Height / 2), Color.White, flags | TextFormatFlags.Right);
+        }
+
         private void DrawWave(Graphics g, List<double> data, double maxSpeed, int gx, int gy, int gw, int gh, Color color, bool fillArea)
         {
             if (data.Count < 2) return;
@@ -770,6 +916,9 @@ namespace NetSpeedMeter
                         if (line.StartsWith("Y=")) int.TryParse(line.Substring(2), out y);
                         if (line.StartsWith("Opacity="))
                             double.TryParse(line.Substring(8), NumberStyles.Float, CultureInfo.InvariantCulture, out op);
+                        if (line.StartsWith("Compact=")) bool.TryParse(line.Substring(8), out compact);
+                        if (line.StartsWith("Pass=")) bool.TryParse(line.Substring(5), out clickThrough);
+                        if (line.StartsWith("Adapter=")) adapter = line.Substring(8);
                         if (line.StartsWith("Bits=")) bool.TryParse(line.Substring(5), out bits);
                         if (line.StartsWith("Locked=")) bool.TryParse(line.Substring(7), out locked);
                         if (line.StartsWith("TopMost=")) bool.TryParse(line.Substring(8), out top);
@@ -784,7 +933,8 @@ namespace NetSpeedMeter
             this.TopMost = top;
             isOverlayVisible = showOverlay;
             savedOpacity = (op >= 0.3 && op <= 1.0) ? op : 0.94;
-            this.Opacity = savedOpacity;
+            ApplyInteraction();
+            ApplyWindowSizeAndShape();
 
             if (x != int.MinValue && y != int.MinValue)
             {
@@ -817,6 +967,9 @@ namespace NetSpeedMeter
                     sw.WriteLine("Y=" + this.Location.Y);
                     sw.WriteLine("Opacity=" + savedOpacity.ToString("0.00", CultureInfo.InvariantCulture));
                     sw.WriteLine("Bits=" + bits);
+                    sw.WriteLine("Compact=" + compact);
+                    sw.WriteLine("Pass=" + clickThrough);
+                    sw.WriteLine("Adapter=" + adapter);
                     sw.WriteLine("Locked=" + isLocked);
                     sw.WriteLine("TopMost=" + isAlwaysOnTop);
                     sw.WriteLine("ShowOverlay=" + isOverlayVisible);
